@@ -872,11 +872,19 @@ function closeLayer(id) {
   if (i !== layers.length - 1) { layers.splice(i, 1)[0].onClose(); return Promise.resolve(); }
   return new Promise(res => { popWaiters.push(res); history.back(); });
 }
+// Verlaufseintrag einer Ebene, die schon zu ist (in der Mitte geschlossen oder vor einem
+// Neuladen offen) → überspringen, damit kein Druck auf „Zurück“ ins Leere geht.
+function skipStaleEntry() {
+  const id = history.state?.layer;
+  if (id && !layers.some(l => l.id === id)) { skipPops++; history.back(); }
+}
 addEventListener('popstate', () => {
-  if (skipPops > 0) { skipPops--; return; }
+  if (skipPops > 0) { skipPops--; skipStaleEntry(); return; }
   const l = layers.pop(); if (l) l.onClose();
   const w = popWaiters; popWaiters = []; w.forEach(f => f());
+  skipStaleEntry();
 });
+skipStaleEntry();
 function closeAllLayers() {
   const n = layers.length;
   while (layers.length) layers.pop().onClose();
@@ -1402,6 +1410,38 @@ $('addForm').onsubmit = async e => {
   if (t.remind) ensureNotifyPermission().then(() => scheduleReminder(t));
 };
 
+// ---------- Teilen-Ziel: aus anderen Apps geteilt (Android, installierte Web-App) ----------
+// Titel kommt ins Aufgabenfeld, Link und Text in die Notiz – so liest die Befehlszeile
+// nichts Geteiltes (z. B. „//“ in Links, „#Hashtags“) versehentlich als Befehl.
+function takeShare() {
+  const q = new URLSearchParams(location.search);
+  const get = k => (q.get(k) || '').trim();
+  const title = get('share-title'), text = get('share-text'), url = get('share-url');
+  if (!q.has('share-title') && !q.has('share-text') && !q.has('share-url')) return null;
+  history.replaceState(history.state, '', location.pathname);
+  if (!title && !text && !url) return null;
+  const urlRe = /https?:\/\/\S+/g;
+  const links = [...new Set([url, ...(text.match(urlRe) || [])].filter(Boolean))];
+  const plain = text.replace(urlRe, '').replace(/[ \t]+\n/g, '\n').trim();
+  let head = title || plain.split('\n')[0] || '';
+  const fromPlain = !title && plain && !plain.includes('\n') && plain.length <= 120;
+  head = head.replace(urlRe, '').replace(/\/\//g, '/').replace(/\s+>\s*/g, ' – ')
+    .replace(/(^|\s)[#*@](?=\S)/g, '$1').replace(/(^|\s)!(?=\s|$)/g, '$1').replace(/\s+/g, ' ').trim();
+  if (!head && links[0]) { try { head = new URL(links[0]).hostname.replace(/^www\./, ''); } catch { head = links[0]; } }
+  if (head.length > 120) head = head.slice(0, 119).trimEnd() + '…';
+  const noteParts = [];
+  if (plain && !fromPlain) noteParts.push(plain);
+  noteParts.push(...links);
+  return { text: head, note: noteParts.join('\n') };
+}
+function openShared(sh) {
+  resetAdd();
+  $('text').value = sh.text;
+  if (sh.note) { $('addNote').value = sh.note; $('addNoteWrap').classList.remove('hidden'); }
+  renderPreview();
+  openAdd();
+}
+
 // ---------- Kurzbefehle-Hilfe ----------
 function openHelp() {
   $('helpTitle').textContent = tr('helpTitle');
@@ -1805,6 +1845,8 @@ $('searchClear').onclick = () => { query = ''; $('searchInput').value = ''; $('s
 // ---------- Einstellungen ----------
 $('themeBtn').onclick = () => { haptic(); renderSwatches(); renderListManage(); $('hapticToggle').checked = hapticsOn; showSheet('themeSheet'); };
 $('themeClose').onclick = () => closeLayer('themeSheet');
+// Ohne Vibration (z. B. iPhone) ist der Schalter wirkungslos → ausblenden
+if (!Native.TodoWidget && !('vibrate' in navigator)) $('hapticRow').classList.add('hidden');
 $('hapticToggle').onchange = e => { hapticsOn = e.target.checked; localStorage.setItem('todo-haptics', hapticsOn ? 'on' : 'off'); haptic(); };
 
 // ---------- Leiste beim Scrollen, FAB einklappen ----------
@@ -1838,7 +1880,9 @@ window.addEventListener('appinstalled', () => $('installBtn').classList.remove('
   todos = await dbAll();
   await handleWidget();   // im Widget / auf der Uhr Abgehaktes zuerst übernehmen
   render();
-  if (!localStorage.getItem('todo-tut-done')) openTutorial();
+  const shared = takeShare();
+  if (shared) openShared(shared);
+  else if (!localStorage.getItem('todo-tut-done')) openTutorial();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
   if ('serviceWorker' in navigator && !window.Capacitor) navigator.serviceWorker.register('sw.js');
   if (!Native.LocalNotifications) for (const t of todos) if (t.remind && !t.done) scheduleReminder(t);
