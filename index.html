@@ -838,6 +838,9 @@ async function handleWidget() {
     if (st && !!st.done !== o.done) { st.done = o.done; await dbPut(t); subChanged = true; }
   }
   if (subChanged) render();
+  // Android-App: aus einer anderen App geteilt
+  const sh = r.share && parseShare(r.share.title, r.share.text, r.share.url);
+  if (sh) { closeAllLayers(); openShared(sh); return; }
   if (!r.action) return;
   if (r.list === 'all' || lists.some(l => l.id === r.list)) {
     currentList = r.list; localStorage.setItem('todo-current-list', r.list);
@@ -1415,10 +1418,12 @@ $('addForm').onsubmit = async e => {
 // nichts Geteiltes (z. B. „//“ in Links, „#Hashtags“) versehentlich als Befehl.
 function takeShare() {
   const q = new URLSearchParams(location.search);
-  const get = k => (q.get(k) || '').trim();
-  const title = get('share-title'), text = get('share-text'), url = get('share-url');
   if (!q.has('share-title') && !q.has('share-text') && !q.has('share-url')) return null;
   history.replaceState(history.state, '', location.pathname);
+  return parseShare(q.get('share-title'), q.get('share-text'), q.get('share-url'));
+}
+function parseShare(title, text, url) {
+  title = (title || '').trim(); text = (text || '').trim(); url = (url || '').trim();
   if (!title && !text && !url) return null;
   const urlRe = /https?:\/\/\S+/g;
   const links = [...new Set([url, ...(text.match(urlRe) || [])].filter(Boolean))];
