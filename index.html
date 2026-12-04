@@ -824,6 +824,19 @@ async function handleWidget() {
   if (!Native.TodoWidget || !db) return;
   let r;
   try { r = await Native.TodoWidget.consume(); } catch (e) { return; }
+  // Auf der Uhr angelegt (z. B. diktiert) – die ID kommt von der Uhr, doppelt Ankommendes zählt einmal
+  let added = false;
+  for (const a of r.adds || []) {
+    const text = String(a.text || '').trim();
+    if (!text || todos.some(x => x.id === a.id)) continue;
+    const t = {
+      id: a.id, text, done: false, created: a.ts || Date.now(), doneAt: null, image: null,
+      list: lists.some(l => l.id === a.list) ? a.list : null, order: topOrder(),
+      star: false, subs: [], repeat: '', remind: null, note: null,
+    };
+    await dbPut(t); todos.push(t); added = true;
+  }
+  if (added) render();
   for (const id of r.done || []) {
     const t = todos.find(x => x.id === id);
     if (t && !t.done) await toggle(t);
